@@ -1,0 +1,49 @@
+diff --git a/libfprint/drivers/goodixtls/goodixtls.c b/libfprint/drivers/goodixtls/goodixtls.c
+index 2317aa6..b681732 100644
+--- a/libfprint/drivers/goodixtls/goodixtls.c
++++ b/libfprint/drivers/goodixtls/goodixtls.c
+@@ -40,6 +40,7 @@
+ #include <gio/gio.h>
+ #include <glib.h>
+ #include <gnutls/gnutls.h>
++#include <stdio.h>
+ #include <string.h>
+ 
+ #include "fpi-log.h"
+@@ -110,12 +111,32 @@ tls_push_func(gnutls_transport_ptr_t ptr, const void *buf, size_t len)
+ static int
+ tls_psk_server_cb(gnutls_session_t session, const char *username, gnutls_datum_t *key)
+ {
+-  key->data = gnutls_malloc(sizeof(goodix_tls_psk));
++  /* load psk from /etc/goodix.psk (exactly 32 raw bytes) */
++  FILE *pf = fopen ("/etc/goodix.psk", "rb");
++  if (!pf)
++    {
++      fp_err ("goodix: cannot open /etc/goodix.psk");
++      return -1;
++    }
++
++  key->data = gnutls_malloc (sizeof (goodix_tls_psk));
+   if (!key->data)
+-    return GNUTLS_E_MEMORY_ERROR;
++    {
++      fclose (pf);
++      return GNUTLS_E_MEMORY_ERROR;
++    }
++
++  size_t rd = fread (key->data, 1, sizeof (goodix_tls_psk), pf);
++  fclose (pf);
++  if (rd != sizeof (goodix_tls_psk))
++    {
++      fp_err ("goodix: /etc/goodix.psk must be exactly %d bytes", (int) sizeof (goodix_tls_psk));
++      gnutls_free (key->data);
++      key->data = NULL;
++      return -1;
++    }
+ 
+-  memcpy(key->data, goodix_tls_psk, sizeof(goodix_tls_psk));
+-  key->size = sizeof(goodix_tls_psk);
++  key->size = sizeof (goodix_tls_psk);
+   return 0;
+ }
+ 

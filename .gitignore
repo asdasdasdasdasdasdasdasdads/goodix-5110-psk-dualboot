@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.log
+*.pgm
+goodix.psk
+mykeys.txt
