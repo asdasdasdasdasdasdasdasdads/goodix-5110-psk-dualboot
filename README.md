@@ -83,9 +83,15 @@ Goodix WUDF host process and hook `crypt32!CryptUnprotectData`, then read the 32
 it returns (e.g. with Frida, from an elevated prompt). This needs **local administrator rights
 on your own machine**, and the value is **specific to your sensor**.
 
-> This repository intentionally ships **no** turnkey extractor and **no** key material. It
-> documents the technique; the key is yours to recover from your own device, and it should be
-> treated like any other local secret — don't share it.
+The Windows-side capture tooling is in [`windows/`](windows/): a Frida hook on the Goodix
+driver's `CryptUnprotectData` call that reads the 32-byte PSK in the clear the moment the
+driver unseals it (`grab_dpapi.py` + `grab_dpapi.js`), an offline DPAPI unseal helper
+(`unseal_with_entropy.ps1`), and notes (`DPAPI_PSK_CAPTURE.md`, `WINDOWS_NOTES.md`).
+
+> It needs **local administrator rights on your own machine**; the `gfspi.dll+0x26fe0`
+> entropy offset is **specific to one driver build** (the exported `CryptUnprotectData`
+> hook is version-independent); and it ships **no key material** — the recovered PSK is
+> yours and per-device, so treat it like any other local secret and don't share it.
 
 ### 3. Install the key
 
