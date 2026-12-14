@@ -1,5 +1,5 @@
 diff --git a/libfprint/drivers/goodixtls/goodixtls.c b/libfprint/drivers/goodixtls/goodixtls.c
-index 2317aa6..b681732 100644
+index 2317aa6..e3bda81 100644
 --- a/libfprint/drivers/goodixtls/goodixtls.c
 +++ b/libfprint/drivers/goodixtls/goodixtls.c
 @@ -40,6 +40,7 @@
@@ -30,7 +30,9 @@ index 2317aa6..b681732 100644
 +      fclose (pf);
 +      return GNUTLS_E_MEMORY_ERROR;
 +    }
-+
+ 
+-  memcpy(key->data, goodix_tls_psk, sizeof(goodix_tls_psk));
+-  key->size = sizeof(goodix_tls_psk);
 +  size_t rd = fread (key->data, 1, sizeof (goodix_tls_psk), pf);
 +  fclose (pf);
 +  if (rd != sizeof (goodix_tls_psk))
@@ -40,10 +42,56 @@ index 2317aa6..b681732 100644
 +      key->data = NULL;
 +      return -1;
 +    }
- 
--  memcpy(key->data, goodix_tls_psk, sizeof(goodix_tls_psk));
--  key->size = sizeof(goodix_tls_psk);
++
 +  key->size = sizeof (goodix_tls_psk);
    return 0;
  }
  
+@@ -123,13 +144,33 @@ tls_psk_server_cb(gnutls_session_t session, const char *username, gnutls_datum_t
+ /* Public API                                                                  */
+ /* -------------------------------------------------------------------------- */
+ 
++static void
++goodix_gnutls_log_cb (int level, const char *msg)
++{
++  fp_dbg ("gnutls[%d]: %s", level, msg);
++}
++
+ gboolean
+ goodix_tls_server_init(GoodixTlsServer *self, GError **error)
+ {
+   int r;
+   gboolean emulation = g_strcmp0 (g_getenv ("FP_DEVICE_EMULATION"), "1") == 0;
+-  const char *priority = emulation ? GOODIX_TLS_PRIORITY_EMULATED
+-                                   : GOODIX_TLS_PRIORITY;
++  /* Default to plain PSK (no DHE), matching the openssl/goodix-fp-dump
++   * reference known to work with this sensor.  GOODIX_TLS_PRIORITY
++   * overrides it at runtime so priority strings can be tried without a
++   * rebuild; the DHE-PSK string is GOODIX_TLS_PRIORITY. */
++  const char *priority = GOODIX_TLS_PRIORITY_EMULATED;
++  const char *env_priority = g_getenv ("GOODIX_TLS_PRIORITY");
++  if (env_priority != NULL && *env_priority != '\0')
++    priority = env_priority;
++
++  const char *env_dbg = g_getenv ("GOODIX_GNUTLS_DEBUG");
++  if (env_dbg != NULL && *env_dbg != '\0')
++    {
++      gnutls_global_set_log_function (goodix_gnutls_log_cb);
++      gnutls_global_set_log_level ((int) g_ascii_strtoll (env_dbg, NULL, 10));
++    }
++  fp_dbg ("goodix TLS priority: %s", priority);
+ 
+   self->in_buf = g_byte_array_new();
+   self->out_buf = g_byte_array_new();
+@@ -214,6 +255,11 @@ goodix_tls_client_write(GoodixTlsServer *self, guint8 *data, guint16 length)
+       else if (r != GNUTLS_E_AGAIN)
+         {
+           fp_err("gnutls_handshake error: %s", gnutls_strerror(r));
++          fp_dbg ("gnutls negotiated: kx=%s cipher=%s mac=%s proto=%s",
++                  gnutls_kx_get_name (gnutls_kx_get (self->session)),
++                  gnutls_cipher_get_name (gnutls_cipher_get (self->session)),
++                  gnutls_mac_get_name (gnutls_mac_get (self->session)),
++                  gnutls_protocol_get_name (gnutls_protocol_get_version (self->session)));
+           return -1;
+         }
+     }
