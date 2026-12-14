@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # rebuild-goodixtls511-psk.sh
 #
-# Rebuilds the AUR package libfprint-goodixtls511-git with ONE change:
-# tls_psk_server_cb() in libfprint/drivers/goodixtls/goodixtls.c reads the
-# TLS PSK from /etc/goodix.psk (32 raw bytes) instead of using the built-in
-# all-zeros key. Then installs it, restarts fprintd and checks that the new
-# library is the one fprintd has loaded.
+# Rebuilds the AUR package libfprint-goodixtls511-git with two patches:
+#   1. the driver reads the TLS PSK from /etc/goodix.psk (32 raw bytes) instead
+#      of using the built-in all-zeros key (embedded below);
+#   2. patches/goodix-driver-fixes.patch from this repository: a waiting scan can
+#      be cancelled, errors are reported instead of hanging, and a wrong key is
+#      refused before connecting.
+# Then installs it, restarts fprintd and checks that the new library is the one
+# fprintd has loaded.
 #
 # Run as your normal user (not root). It asks for your sudo password when needed.
 # Everything is built under ~/.cache/goodix-psk-build/<timestamp>/.
@@ -14,6 +17,7 @@ set -euo pipefail
 
 PKG=libfprint-goodixtls511-git
 REL=libfprint/drivers/goodixtls/goodixtls.c
+FIXES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches/goodix-driver-fixes.patch"
 WORK="$HOME/.cache/goodix-psk-build/$(date +%Y%m%d-%H%M%S)"
 
 say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
@@ -26,6 +30,7 @@ trap 'printf "\n\033[1;31mERROR:\033[0m command failed at line %s: %s\n" "$LINEN
 command -v pacman  >/dev/null || die "pacman not found."
 command -v makepkg >/dev/null || die "makepkg not found."
 command -v bsdtar  >/dev/null || die "bsdtar not found (package: libarchive)."
+[[ -f $FIXES ]] || die "Missing $FIXES - run this script from a clone of the whole repository."
 
 # --- 1. AUR helper -----------------------------------------------------------
 say "Checking for an AUR helper"
@@ -53,7 +58,7 @@ cd "$WORK/$PKG"
 [[ -f PKGBUILD ]] || die "No PKGBUILD in $WORK/$PKG"
 grep -E '^(url|_branch|source)=' PKGBUILD | sed 's/^/    /' || true
 
-# --- 3. The patch (the only source change) ----------------------------------
+# --- 3. The key-file patch ---------------------------------------------------
 PATCH="$WORK/goodix-psk-file.patch"
 cat > "$PATCH" <<'EOF_PATCH'
 diff --git a/libfprint/drivers/goodixtls/goodixtls.c b/libfprint/drivers/goodixtls/goodixtls.c
@@ -168,14 +173,19 @@ SRCROOT="${TARGET%/"$REL"}"
 ok "source tree: $SRCROOT"
 ok "commit: $(git -C "$SRCROOT" log -1 --format='%h %s')"
 
-# --- 5. Apply the patch in src/ ----------------------------------------------
-say "Applying the patch to $REL"
-git -C "$SRCROOT" apply --check "$PATCH" \
-  || die "The patch does not apply to this source (upstream changed?). Nothing was built or installed."
-git -C "$SRCROOT" apply "$PATCH"
-CHANGED="$(git -C "$SRCROOT" diff --name-only)"
-[[ "$CHANGED" == "$REL" ]] || die "Unexpected files changed in the source tree: $CHANGED"
+# --- 5. Apply the patches in src/ --------------------------------------------
+say "Applying the patches"
+for p in "$PATCH" "$FIXES"; do
+  git -C "$SRCROOT" apply --check "$p" \
+    || die "${p##*/} does not apply to this source (upstream changed?). Nothing was built or installed."
+  git -C "$SRCROOT" apply "$p"
+  ok "applied ${p##*/}"
+done
+while read -r f; do
+  [[ $f == libfprint/drivers/goodixtls/* ]] || die "Unexpected file changed in the source tree: $f"
+done < <(git -C "$SRCROOT" diff --name-only)
 grep -q '/etc/goodix.psk' "$TARGET" || die "Patched code not found in $TARGET"
+grep -q 'goodix_tls_check_sensor_key' "$TARGET" || die "Key check not found in $TARGET"
 git -C "$SRCROOT" diff --stat | sed 's/^/    /'
 
 # --- 6. Build from the patched tree, without re-extracting --------------------
@@ -184,8 +194,8 @@ say "Building from the patched tree (makepkg --noextract: no re-download, no re-
 # that fails when a URL in libfprint's AppStream metadata can't be reached.
 # It has nothing to do with the driver; the unit tests passed on this source.
 makepkg --noextract --force --nocheck
-grep -q '/etc/goodix.psk' "$TARGET" || die "The patch disappeared from src/ during the build."
-ok "patch still in place in src/ after the build"
+grep -q 'goodix_tls_check_sensor_key' "$TARGET" || die "The patches disappeared from src/ during the build."
+ok "patches still in place in src/ after the build"
 
 mapfile -t PKGFILES < <(makepkg --packagelist)
 PKGFILE=""
@@ -203,7 +213,9 @@ LIBREL="$(bsdtar -tf "$PKGFILE" | grep -m1 -E '^usr/lib/([^/]+/)?libfprint-2\.so
 bsdtar -xOf "$PKGFILE" "$LIBREL" > "$WORK/built-libfprint.so"
 grep -a -c '/etc/goodix.psk' "$WORK/built-libfprint.so" >/dev/null \
   || die "The built library does not contain the /etc/goodix.psk loader."
-ok "built library /$LIBREL contains the /etc/goodix.psk loader"
+grep -a -c 'is not the one in the sensor' "$WORK/built-libfprint.so" >/dev/null \
+  || die "The built library does not contain the key check."
+ok "built library /$LIBREL contains the /etc/goodix.psk loader and the key check"
 
 # --- 7. Install --------------------------------------------------------------
 say "Installing (sudo pacman -U)"
@@ -269,6 +281,6 @@ sudo journalctl -u fprintd --since "@$T0" --no-pager | tail -n 25 | sed 's/^/   
 
 say "Done"
 echo "    Build folder (PKGBUILD, src/, package): $WORK/$PKG"
-echo "    Patch used: $PATCH"
+echo "    Patches used: $PATCH and $FIXES"
 echo "    Until /etc/goodix.psk (exactly 32 raw bytes) exists, enrolling or verifying will fail;"
 echo "    look for 'goodix: cannot open /etc/goodix.psk' in: journalctl -u fprintd -b"

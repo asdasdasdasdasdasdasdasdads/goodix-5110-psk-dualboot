@@ -1,5 +1,9 @@
 # Goodix 27c6:5110 PSK extraction - Windows side findings (2026-12-13)
 
+> **Update 2026-12-14:** these are notes from the day of the search and are kept as written. One
+> conclusion below is wrong: the sensor's slot value **can** be used to verify a key. Use
+> `scripts/check-psk.sh` instead of test handshakes.
+
 ## Goal
 Get the raw 32-byte TLS-PSK the sensor uses, to reuse on Linux (libfprint goodixtls
 fork). The Linux driver is DONE: patched to read /etc/goodix.psk, builds/installs,

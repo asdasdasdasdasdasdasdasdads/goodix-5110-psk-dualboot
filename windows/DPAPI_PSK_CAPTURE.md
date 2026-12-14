@@ -71,11 +71,12 @@ literal `123GOODIX` zero-padded to 16 bytes near the mbedtls cipher setup). In t
 tell me the length + hex of `psk_unsealed.bin` and I'll give you the one-line AES-unwrap
 (most likely AES-128-CBC, key = `123GOODIX` padded to 16 bytes with zeros).
 
-## Then on Linux (one reboot per test, because of the cold-boot wedge)
+## Then on Linux
+
+Copy `psk.bin` to the Linux side and check it before connecting with it (a failed handshake
+wedges the sensor):
 
 ```
-cp psk.bin  →  copy its 32 bytes to the laptop as /etc/goodix.psk
-# verify after a fresh Windows→Linux boot:
-python goodix-key-hunt.py ~/path/to/psk.bin
-# or just:  sudo cp psk.bin /etc/goodix.psk && fprintd-enroll
+./scripts/check-psk.sh psk.bin <value from goodix-probe.py>   # expect SAME
+sudo install -m600 psk.bin /etc/goodix.psk && fprintd-enroll
 ```
